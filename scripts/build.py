@@ -278,6 +278,12 @@ def cpv_notice_url(code, open_codes):
     return f"/cpv/{code}.html" if code in open_codes else f"/cpv.html?q={code}"
 
 
+def collection_label(path, label, available):
+    """Keep historical labels readable when their live collection is absent."""
+    label = esc(label)
+    return f'<a href="{esc(path)}">{label}</a>' if available else label
+
+
 def main():
     rows = load()
     print(f"building {len(rows)} live notices")
@@ -313,8 +319,12 @@ def main():
     # ---- notice pages -------------------------------------------------
     for n, closed in [(x, False) for x in rows] + [(x, True) for x in archive]:
         dl, days = deadline_bits(n["d"])
+        country = n.get("c") or "XXX"
+        country_label = collection_label(f"/c/{country}.html",
+                                         meta.country_name(country),
+                                         country in by_country)
         cpv_links = ", ".join(
-            f'<a href="/s/{c}.html">{esc(meta.cpv_label(c))}</a>'
+            collection_label(f"/s/{c}.html", meta.cpv_label(c), c in by_sector)
             for c in n.get("cpv", []))
         cpvf = n.get("cpvf")
         if cpvf:
@@ -325,14 +335,13 @@ def main():
         desc = (f'<div class="desc">{esc(n["desc"])}</div>' if n.get("desc") else "")
         div = (n.get("cpv") or ["00"])[0]
         if closed:
+            browse_url = f"/s/{div}.html" if div in by_sector else "/sectors.html"
+            browse_label = ("Open tenders in this sector" if div in by_sector
+                            else "Browse open tenders by sector")
             lede = (f'<p class="sub"><b>This call has closed.</b> The deadline for '
-                    f'submissions was {esc(dl)}. The page is kept as a record; for '
-                    f'contracts still accepting bids, see '
-                    f'<a href="/s/{esc(div)}.html">{esc(meta.cpv_label(div))}</a>.</p>')
+                    f'submissions was {esc(dl)}. The page is kept as a record.</p>')
             follow = (f'<div class="note"><h2>Looking for something like this?</h2>'
-                      f'<p>{esc(meta.cpv_label(div))} tenders that are still open are '
-                      f'listed here, and refreshed every morning.</p>'
-                      f'<a class="btn" href="/s/{esc(div)}.html">Open tenders in this sector</a></div>')
+                      f'<a class="btn" href="{esc(browse_url)}">{browse_label}</a></div>')
         else:
             lede = (f'<p class="sub">Open call for tenders published in the EU Official '
                     f'Journal. {("Closes in %d days." % days) if 0 <= days < 400 else ""}</p>')
@@ -340,14 +349,14 @@ def main():
                       '<p>Follow new tenders with the free RSS feeds, CSV exports or JSON API.</p>'
                       '<a class="btn" href="/alerts.html">Follow updates</a></div>')
         body = f"""<div class="detail">
-<div class="crumb"><a href="/">Home</a> / <a href="/c/{esc(n.get('c'))}.html">{esc(meta.country_name(n.get('c')))}</a></div>
+<div class="crumb"><a href="/">Home</a> / {country_label}</div>
 {'<p class="closed">Closed</p>' if closed else ''}
 <h1>{esc(n['t'])}</h1>
 {lede}
 {desc}
 <dl>
 <dt>Buyer</dt><dd>{esc(n.get('b')) or '&mdash;'}</dd>
-<dt>Country</dt><dd><a href="/c/{esc(n.get('c'))}.html">{esc(meta.country_name(n.get('c')))}</a></dd>
+<dt>Country</dt><dd>{country_label}</dd>
 <dt>Submission deadline</dt><dd class="{'due' if 0 <= days <= 7 else ''}">{esc(dl) or '&mdash;'}</dd>
 <dt>Contract type</dt><dd>{esc(meta.CONTRACT_NATURE.get(n.get('nat'), n.get('nat') or '&mdash;'))}</dd>
 <dt>Sector (CPV)</dt><dd>{cpv_links or '&mdash;'}</dd>
@@ -497,9 +506,17 @@ rebuilt every morning from the EU Official Journal.</p>
         nature = ", ".join(f"{meta.CONTRACT_NATURE.get(k, k)} {v:,}"
                            for k, v in list(w["nature"].items())[:3])
         open_now = len(combos.get((c, d), []))
+        country_label = collection_label(f"/c/{c}.html", cname, c in by_country)
+        sector_label = collection_label(f"/s/{d}.html", sname, d in by_sector)
+        related = []
+        if c in by_country:
+            related.append(collection_label(f"/c/{c}.html", f"Open tenders in {cname}", True))
+        if d in by_sector:
+            related.append(collection_label(f"/s/{d}.html", f"{sname} across the EU", True))
+        if not related:
+            related.append('<a href="/sectors.html">Browse open tenders by sector</a>')
         body = f"""<div class="crumb"><a href="/">Home</a>
- / <a href="/c/{esc(c)}.html">{esc(cname)}</a>
- / <a href="/s/{esc(d)}.html">{esc(sname)}</a></div>
+ / {country_label} / {sector_label}</div>
 <h1>Who wins {esc(sname.lower())} contracts in {esc(cname)}</h1>
 <p class="sub">{w['n']:,} contracts were awarded to {w['suppliers']:,} different
 companies over the two years to July 2026, in CPV division {esc(d)}. The median
@@ -531,9 +548,7 @@ Union, with the winner and the value in euro &mdash; is published as a dataset y
 can download and check yourself.</p>
 <a class="btn" href="{CFG['dataset_url']}" rel="noopener">Contract awards dataset &rarr;</a></div>
 
-<p class="sub">See also:
-<a href="/c/{esc(c)}.html">every open tender in {esc(cname)}</a> &middot;
-<a href="/s/{esc(d)}.html">{esc(sname)} across the EU</a></p>"""
+<p class="sub">See also: {" &middot; ".join(related)}</p>"""
 
         path = winner_path(c, d)
         write(path, page(

@@ -1,9 +1,11 @@
 import importlib.util
 import pathlib
 import sys
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
+from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -11,6 +13,28 @@ sys.path.insert(0, str(ROOT / "scripts"))
 SPEC = importlib.util.spec_from_file_location("bidledger_build", ROOT / "scripts" / "build.py")
 build = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build)
+
+
+class HistoricalNavigationTests(unittest.TestCase):
+    def test_historical_pages_when_the_country_and_sector_have_no_open_tenders(self):
+        closed = {
+            "id": "test-notice", "t": "Archived notice", "c": "GBR", "cpv": ["60"],
+            "d": (build.NOW - build.timedelta(days=2)).isoformat(),
+        }
+        with tempfile.TemporaryDirectory() as output:
+            with (patch.object(build, "OUT", output),
+                  patch.object(build, "load", return_value=[closed]),
+                  patch.dict(build.CFG, {"indexnow_key": ""})):
+                build.main()
+            site = pathlib.Path(output)
+            self.assertFalse((site / "c/GBR.html").exists())
+            self.assertFalse((site / "s/60.html").exists())
+            for path in ("w/united-kingdom-transport-services.html", "n/test-notice.html"):
+                with self.subTest(path=path):
+                    markup = (site / path).read_text(encoding="utf-8")
+                    self.assertIn("United Kingdom", markup)
+                    self.assertNotIn("/c/GBR.html", markup)
+                    self.assertNotIn("/s/60.html", markup)
 
 
 class RssTests(unittest.TestCase):
